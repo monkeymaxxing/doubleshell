@@ -1,5 +1,11 @@
 # doubleshell development
 
+## Product goal
+
+A small, boring, single-purpose userspace WireGuard `ProxyCommand` for OpenSSH
+in pure Go: lets a developer keep SSH closed to the public internet without a
+laptop VPN or root daemon, with minimal dependencies and predictable behavior.
+
 Read [the design](docs/design.md) before changing behavior.
 [Acceptance contracts](docs/acceptance.md) define completion.
 Keep the README, design, and behavior consistent.
