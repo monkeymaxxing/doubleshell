@@ -102,7 +102,8 @@ database, don't need a mesh either: plain WireGuard between them does that.
 doubleshell works alongside such a network, as the way a laptop gets in for
 SSH. The [Monkeymaxxing Stack](https://github.com/monkeymaxxing/monkeymaxxing-stack)
 does exactly this: its servers share their own WireGuard network, and each
-person's laptop uses doubleshell to SSH to their admin server on it.
+person's laptop uses doubleshell to SSH to their systems desk (their personal
+admin server) on it.
 
 [Why WireGuard instead of public SSH](docs/design.md#why-wireguard-instead-of-public-ssh)
 goes into more detail.
@@ -462,7 +463,7 @@ close public SSH before the check in step 5 passes.
 | Step | Outcome | Check |
 | --- | --- | --- |
 | 1 | The laptop has a doubleshell key. | `~/.config/doubleshell/wireguard_private_key` exists with mode `0600`. |
-| 2–3 | Each server runs WireGuard on a UDP port (51820 unless the person needs another), with the laptop's public key as a peer, and starts it at boot. | `wg show wg0` on the server lists the laptop's public key. |
+| 2-3 | Each server runs WireGuard on a UDP port (51820 unless the person needs another), with the laptop's public key as a peer, and starts it at boot. | `wg show wg0` on the server lists the laptop's public key. |
 | 3 | That UDP port is open in any firewall already running on the server. Before step 4, ask the person whether their hosting provider has a firewall; if it does, they open the port there. | Step 4's check. |
 | 4 | The laptop's wg-quick file has one `[Peer]` per server, and `~/.ssh/config` sends those servers through `doubleshell proxy-ssh`. | `doubleshell --wireguard-config FILE list-machines` shows a recent time for every server. |
 | 5 | SSH works through doubleshell. | `ssh HOST true` succeeds. |
