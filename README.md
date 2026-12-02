@@ -504,6 +504,9 @@ exists.
   existing key unless you add `--replace-existing-key`. After a replacement,
   update the laptop's peer on every server and apply it there with
   `systemctl reload wg-quick@wg0`.
+- `doubleshell show-wireguard-public-key` prints the public key for the laptop
+  key already saved in `~/.config/doubleshell/wireguard_private_key`, without
+  changing the key or needing WireGuard tools installed.
 - `doubleshell create-server-wireguard-key` prints a new server key pair as
   one JSON object with `private_key` and `public_key`, and saves nothing. Use
   it to put a key in a new server's first-boot data, such as cloud-init, from

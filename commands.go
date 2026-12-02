@@ -26,6 +26,7 @@ const usage = `usage:
   doubleshell --wireguard-config FILE proxy-ssh HOST PORT
   doubleshell --wireguard-config FILE list-machines
   doubleshell create-wireguard-key [--replace-existing-key]
+  doubleshell show-wireguard-public-key
   doubleshell create-server-wireguard-key
   doubleshell version`
 
@@ -57,6 +58,11 @@ func run(args []string, input io.Reader, output io.Writer) error {
 			return fmt.Errorf("usage: doubleshell create-wireguard-key [--replace-existing-key]")
 		}
 		return createKey(output, replace)
+	case "show-wireguard-public-key":
+		if len(args) != 1 {
+			return fmt.Errorf("usage: doubleshell show-wireguard-public-key")
+		}
+		return showPublicKey(output)
 	case "version":
 		if len(args) != 1 {
 			return fmt.Errorf("usage: doubleshell version")
@@ -267,7 +273,7 @@ func createKey(output io.Writer, replace bool) error {
 		file, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	}
 	if os.IsExist(err) {
-		return fmt.Errorf("%s already exists; use doubleshell create-wireguard-key --replace-existing-key only when replacing this laptop's key", path)
+		return fmt.Errorf("%s already exists; run doubleshell show-wireguard-public-key to print its public key, or use doubleshell create-wireguard-key --replace-existing-key only when replacing this laptop's key", path)
 	}
 	if err != nil {
 		return err
@@ -294,6 +300,27 @@ func createKey(output io.Writer, replace bool) error {
 		if err := os.Rename(file.Name(), path); err != nil {
 			return err
 		}
+	}
+	public := publicKey(private)
+	_, err = fmt.Fprintln(output, base64.StdEncoding.EncodeToString(public[:]))
+	return err
+}
+
+func showPublicKey(output io.Writer) error {
+	path, err := keyPath()
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return fmt.Errorf("%s does not exist; run doubleshell create-wireguard-key first", path)
+	}
+	if err != nil {
+		return err
+	}
+	private, err := decodeKey(string(data))
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
 	}
 	public := publicKey(private)
 	_, err = fmt.Fprintln(output, base64.StdEncoding.EncodeToString(public[:]))

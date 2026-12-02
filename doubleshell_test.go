@@ -524,8 +524,15 @@ func TestCreateWireGuardKeyRefusesReplacement(t *testing.T) {
 			t.Fatalf("%s mode %o", path, info.Mode().Perm())
 		}
 	}
-	if err := run([]string{"create-wireguard-key"}, nil, &output); err == nil || !strings.Contains(err.Error(), "already exists") {
+	if err := run([]string{"create-wireguard-key"}, nil, &output); err == nil || !strings.Contains(err.Error(), "already exists") || !strings.Contains(err.Error(), "show-wireguard-public-key") {
 		t.Fatalf("replacement error: %v", err)
+	}
+	var shown bytes.Buffer
+	if err := run([]string{"show-wireguard-public-key"}, nil, &shown); err != nil {
+		t.Fatalf("show-wireguard-public-key: %v", err)
+	}
+	if shown.String() != base64Key(publicKey(key))+"\n" {
+		t.Fatalf("show-wireguard-public-key printed %q, want %q", shown.String(), base64Key(publicKey(key))+"\n")
 	}
 	after, _ := os.ReadFile(path)
 	if !bytes.Equal(before, after) {
