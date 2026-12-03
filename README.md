@@ -513,6 +513,11 @@ exists.
   a laptop without WireGuard tools. Pass the private key only to the new
   server; keep only the public key. Read
   [A server key in first-boot data](#a-server-key-in-first-boot-data) first.
+- `doubleshell create-preshared-key` prints one random 32-byte WireGuard
+  preshared key encoded as base64 (same format as `wg genpsk`), and saves
+  nothing. Put the same `PresharedKey` line in the matching `[Peer]` on the
+  laptop and the server to mix a 256-bit symmetric key into the WireGuard
+  handshake for post-quantum confidentiality.
 - `doubleshell version` prints `doubleshell` and the version number of the
   program, such as `doubleshell 0.1.0`.
 
@@ -557,12 +562,14 @@ something different from what it says:
 
 - `[Interface]`: `Address` (required), and `PrivateKey` (optional; without
   it, doubleshell uses the key that `create-wireguard-key` saved).
-- `[Peer]`: `PublicKey`, `Endpoint`, and `AllowedIPs`, all required.
+- `[Peer]`: `PublicKey`, `Endpoint`, and `AllowedIPs` (all required), and
+  `PresharedKey` (optional; a 32-byte base64 key matching the server's peer).
 
 `Address` and `AllowedIPs` take comma-separated lists, and IPv4 and IPv6 both
 work. `Endpoint` takes an IP address or a DNS name, with the UDP port. When
 several peers' `AllowedIPs` contain the requested address, the most specific
-one wins. A file with `PrivateKey` holds a secret: give it mode `0600`.
+one wins. A file with `PrivateKey` or `PresharedKey` holds a secret: give it
+mode `0600`.
 
 ## When something fails
 

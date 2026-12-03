@@ -181,6 +181,9 @@ func writeQuick(t *testing.T, path string, key [32]byte, machines ...machine) {
 	fmt.Fprintf(&b, "[Interface]\nPrivateKey = %s\nAddress = 10.20.9.1/24\n", base64Key(key))
 	for _, m := range machines {
 		fmt.Fprintf(&b, "\n[Peer]\nPublicKey = %s\nEndpoint = %s\nAllowedIPs = %s\n", base64Key(m.PublicKey), m.Endpoint, m.AllowedIPs[0])
+		if m.PresharedKey != [32]byte{} {
+			fmt.Fprintf(&b, "PresharedKey = %s\n", base64Key(m.PresharedKey))
+		}
 	}
 	if err := os.WriteFile(path, []byte(b.String()), 0600); err != nil {
 		t.Fatal(err)
@@ -925,7 +928,7 @@ func TestProxyReportsCopyErrors(t *testing.T) {
 func TestQuickUnsupportedSettingNamesSectionAndFile(t *testing.T) {
 	for _, test := range []struct{ section, setting, supported string }{
 		{"Interface", "DNS", "PrivateKey and Address"},
-		{"Peer", "PersistentKeepalive", "PublicKey, Endpoint, and AllowedIPs"},
+		{"Peer", "PersistentKeepalive", "PublicKey, Endpoint, AllowedIPs, and PresharedKey"},
 	} {
 		t.Run(test.section, func(t *testing.T) {
 			source := filepath.Join(t.TempDir(), "wireguard.conf")
@@ -1188,5 +1191,128 @@ func TestVersionCommandPrintsVersion(t *testing.T) {
 	}
 	if err := run([]string{"version", "extra"}, nil, io.Discard); err == nil {
 		t.Fatal("version accepted an extra argument")
+	}
+}
+
+func testPresharedKey(t *testing.T) [32]byte {
+	t.Helper()
+	var key [32]byte
+	if _, err := rand.Read(key[:]); err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func TestPresharedKeyHandshakeAndReload(t *testing.T) {
+	key := testKey(t)
+	psk1 := testPresharedKey(t)
+	psk2 := testPresharedKey(t)
+	server := startServer(t, key, "10.20.1.1")
+	setServerPSK := func(psk [32]byte) {
+		t.Helper()
+		if err := server.device.IpcSet(fmt.Sprintf("public_key=%s\npreshared_key=%s\n", keyHex(publicKey(key)), keyHex(psk))); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	source := filepath.Join(t.TempDir(), "wireguard.conf")
+	writeQuick(t, source, key, server.machine)
+	_, socket, _ := startTestAgent(t, source, time.Minute)
+
+	// Start with no PSK on either side.
+	exchange(t, agentConnection(t, socket, "10.20.1.1"), "without preshared key\n")
+
+	// Reload agent config to add psk1; matching server psk1 succeeds.
+	withPSK1 := server.machine
+	withPSK1.PresharedKey = psk1
+	setServerPSK(psk1)
+	writeQuick(t, source, key, withPSK1)
+	exchange(t, agentConnection(t, socket, "10.20.1.1"), "with preshared key 1\n")
+
+	// Rotate to psk2 on both sides; reload applies new PSK on existing peer.
+	withPSK2 := server.machine
+	withPSK2.PresharedKey = psk2
+	setServerPSK(psk2)
+	writeQuick(t, source, key, withPSK2)
+	exchange(t, agentConnection(t, socket, "10.20.1.1"), "with preshared key 2\n")
+
+	// Remove PSK from config and clear it on server; reload clears the PSK.
+	setServerPSK([32]byte{})
+	writeQuick(t, source, key, server.machine)
+	exchange(t, agentConnection(t, socket, "10.20.1.1"), "cleared preshared key\n")
+
+	// Mismatched PSK fails handshake cleanly.
+	setServerPSK(psk1)
+	badTunnel := openTunnel(t, configFor(key, withPSK2))
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	target := connectionTarget{machine: withPSK2, address: withPSK2.AllowedIPs[0].Addr(), port: 22, lock: badTunnel.peerLocks[withPSK2.PublicKey]}
+	if _, err := badTunnel.connect(ctx, target, nil); err == nil {
+		t.Fatal("mismatched PresharedKey completed a handshake")
+	}
+}
+
+func TestPresharedKeyConfigValidation(t *testing.T) {
+	key := testKey(t)
+	pub := base64Key(publicKey(testKey(t)))
+	zero := base64Key([32]byte{})
+	for _, tc := range []struct {
+		name string
+		psk  string
+	}{
+		{name: "invalid base64", psk: "not-base64!!!"},
+		{name: "short key", psk: base64.StdEncoding.EncodeToString([]byte("short"))},
+		{name: "zero key", psk: zero},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "bad.conf")
+			content := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.20.9.1/32\n\n[Peer]\nPublicKey = %s\nPresharedKey = %s\nEndpoint = 127.0.0.1:51820\nAllowedIPs = 10.20.1.1/32\n", base64Key(key), pub, tc.psk)
+			if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := readConfiguration(path); err == nil {
+				t.Fatalf("readConfiguration accepted %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestCreatePresharedKeyPrintsKeyWithoutSaving(t *testing.T) {
+	home, working := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Chdir(working)
+	for _, directory := range []string{home, working} {
+		if err := os.WriteFile(filepath.Join(directory, "existing_file"), []byte("unchanged"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var previous [32]byte
+	for range 2 {
+		var output bytes.Buffer
+		if err := run([]string{"create-preshared-key"}, nil, &output); err != nil {
+			t.Fatal(err)
+		}
+		got, err := decodeKey(output.String())
+		if err != nil {
+			t.Fatalf("create-preshared-key printed invalid key %q: %v", output.String(), err)
+		}
+		if got == previous {
+			t.Fatal("create-preshared-key reused a key")
+		}
+		previous = got
+	}
+	for _, directory := range []string{home, working} {
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name() != "existing_file" {
+			t.Fatal("create-preshared-key saved a file or created a directory")
+		}
+	}
+	var output bytes.Buffer
+	err := run([]string{"create-preshared-key", "unexpected"}, nil, &output)
+	if err == nil || err.Error() != "usage: doubleshell create-preshared-key" || output.Len() != 0 {
+		t.Fatalf("unexpected command argument: %v", err)
 	}
 }

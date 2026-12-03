@@ -28,6 +28,7 @@ const usage = `usage:
   doubleshell create-wireguard-key [--replace-existing-key]
   doubleshell show-wireguard-public-key
   doubleshell create-server-wireguard-key
+  doubleshell create-preshared-key
   doubleshell version`
 
 const help = usage + `
@@ -74,6 +75,11 @@ func run(args []string, input io.Reader, output io.Writer) error {
 			return fmt.Errorf("usage: doubleshell create-server-wireguard-key")
 		}
 		return printServerKey(output)
+	case "create-preshared-key":
+		if len(args) != 1 {
+			return fmt.Errorf("usage: doubleshell create-preshared-key")
+		}
+		return printPresharedKey(output)
 	case "proxy-ssh":
 		if len(args) != 3 {
 			return fmt.Errorf("usage: doubleshell --wireguard-config FILE proxy-ssh HOST PORT")
@@ -234,6 +240,15 @@ func printServerKey(output io.Writer) error {
 		PrivateKey string `json:"private_key"`
 		PublicKey  string `json:"public_key"`
 	}{base64.StdEncoding.EncodeToString(private[:]), base64.StdEncoding.EncodeToString(public[:])})
+}
+
+func printPresharedKey(output io.Writer) error {
+	var key [32]byte
+	if _, err := rand.Read(key[:]); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintln(output, base64.StdEncoding.EncodeToString(key[:]))
+	return err
 }
 
 func createKey(output io.Writer, replace bool) error {

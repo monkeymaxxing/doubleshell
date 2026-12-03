@@ -74,7 +74,7 @@ func (t *tunnel) update(c *configuration) error {
 		if err != nil {
 			return fmt.Errorf("peer %s (WireGuard endpoint %s): %w", m.address(), m.Endpoint, err)
 		}
-		fmt.Fprintf(&update, "public_key=%s\nendpoint=%s\nreplace_allowed_ips=true\n", keyHex(m.PublicKey), endpoint)
+		fmt.Fprintf(&update, "public_key=%s\npreshared_key=%s\nendpoint=%s\nreplace_allowed_ips=true\n", keyHex(m.PublicKey), keyHex(m.PresharedKey), endpoint)
 		for _, p := range m.AllowedIPs {
 			fmt.Fprintf(&update, "allowed_ip=%s\n", p)
 		}

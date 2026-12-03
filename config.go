@@ -18,9 +18,10 @@ import (
 
 // machine is one [Peer] of the wg-quick file.
 type machine struct {
-	PublicKey  [32]byte
-	Endpoint   string
-	AllowedIPs []netip.Prefix
+	PublicKey    [32]byte
+	PresharedKey [32]byte
+	Endpoint     string
+	AllowedIPs   []netip.Prefix
 }
 
 // address is the peer's first allowed address, which names the machine in
@@ -163,6 +164,8 @@ func parseWireGuardConfig(data []byte, source string, c *configuration) error {
 			}
 		case section == "Peer" && key == "PublicKey":
 			peer.PublicKey, err = decodeKey(value)
+		case section == "Peer" && key == "PresharedKey":
+			peer.PresharedKey, err = decodeKey(value)
 		case section == "Peer" && key == "Endpoint":
 			peer.Endpoint = value
 		case section == "Peer" && key == "AllowedIPs":
@@ -176,7 +179,7 @@ func parseWireGuardConfig(data []byte, source string, c *configuration) error {
 		default:
 			supported := "PrivateKey and Address"
 			if section == "Peer" {
-				supported = "PublicKey, Endpoint, and AllowedIPs"
+				supported = "PublicKey, Endpoint, AllowedIPs, and PresharedKey"
 			}
 			return fmt.Errorf("unsupported setting %s in [%s] of %s; [%s] supports %s", key, section, source, section, supported)
 		}

@@ -67,21 +67,24 @@ input format means one reader, one agent identity rule, and one set of errors.
 
 `config.go` owns the configuration snapshot: the laptop's private key, its
 addresses inside WireGuard, the peers, and a fingerprint of every file the
-snapshot was read from. Each peer holds a public key, a UDP endpoint, and
-allowed address prefixes. The first allowed address names the peer in
-messages and in `list-machines`.
+snapshot was read from. Each peer holds a public key, an optional preshared key,
+a UDP endpoint, and allowed address prefixes. The first allowed address names
+the peer in messages and in `list-machines`.
 
 `[Interface]` may leave out `PrivateKey` (decided 2026-11-13). The snapshot
 then uses `~/.config/doubleshell/wireguard_private_key`, which
 `create-wireguard-key` writes. The laptop's secret then lives in one file
-instead of a copy in each wg-quick file, and the wg-quick file holds nothing
-secret. The cost is a small departure from the standard: such a file works
-only with doubleshell. The key file counts toward the fingerprint, so
-replacing the key is noticed like any other change.
+instead of a copy in each wg-quick file, and a wg-quick file without
+`PresharedKey` holds nothing secret. The cost is a small departure from the
+standard: such a file works only with doubleshell. The key file counts toward
+the fingerprint, so replacing the key is noticed like any other change.
 
-The reader accepts `PrivateKey`, `Address`, `PublicKey`, `Endpoint`, and
-`AllowedIPs`. Other settings fail visibly rather than silently changing their
-meaning. Endpoint DNS names resolve before wireguard-go receives a numeric endpoint.
+The reader accepts `PrivateKey`, `Address`, `PublicKey`, `PresharedKey`,
+`Endpoint`, and `AllowedIPs`. Other settings fail visibly rather than silently
+changing their meaning. Endpoint DNS names resolve before wireguard-go receives
+a numeric endpoint. `tunnel.go` always writes `preshared_key` in the IPC update
+(all zeroes when unset) so reloading a peer can add, change, or clear its
+preshared key cleanly.
 
 The agent rereads the file on every request and compares fingerprints.
 Content checks detect replacements even when timestamps have not changed.
@@ -193,7 +196,10 @@ key after the first boot.
 
 The server and laptop commands share one random private-key generator, which
 clamps the key exactly as `wg genkey` does. The laptop command owns saving
-the key and the replacement checks.
+the key and the replacement checks. `create-preshared-key` prints 32 random
+bytes encoded as standard base64 (identical to `wg genpsk`) and writes nothing
+to disk, so laptops can generate WireGuard preshared keys without installing
+WireGuard tools.
 
 ## Dependencies
 
