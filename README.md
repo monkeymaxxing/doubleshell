@@ -102,7 +102,7 @@ database, don't need a mesh either: plain WireGuard between them does that.
 doubleshell works alongside such a network, as the way a laptop gets in for
 SSH. The [Monkeymaxxing Stack](https://github.com/monkeymaxxing/monkeymaxxing-stack)
 does exactly this: its servers share their own WireGuard network, and each
-person's laptop uses doubleshell to SSH to their systems desk (their personal
+person's laptop uses doubleshell to SSH to their key server (their personal
 admin server) on it.
 
 [Why WireGuard instead of public SSH](docs/design.md#why-wireguard-instead-of-public-ssh)
@@ -111,7 +111,7 @@ goes into more detail.
 ## Set it up with your coding agent
 
 The easiest way to set up doubleshell is to have your coding agent do it,
-such as [Claude](https://claude.com/claude-code) or [Codex](https://openai.com/codex/). The agent follows the steps in this README and
+such as [Claude](https://claude.com/claude-code), [Codex](https://openai.com/codex/), [Gemini](https://geminicli.com/), or [Grok](https://x.ai/). The agent follows the steps in this README and
 checks each one before the next. It asks you when it needs something only you
 can give, such as a login to your hosting provider.
 
@@ -246,6 +246,8 @@ The command saves the private key in
 
 - Debian and Ubuntu: `apt update && apt install wireguard-tools`
 - Rocky Linux, AlmaLinux, Fedora, and RHEL: `dnf install wireguard-tools`
+- Arch Linux: `pacman -S wireguard-tools`
+- openSUSE: `zypper install wireguard-tools`
 
 **3. Give the server a WireGuard key and interface.** On the server, as root:
 
@@ -279,7 +281,7 @@ systemctl enable --now wg-quick@wg0
 
 Allow UDP port 51820 in your provider's firewall, if it has one. If the
 server's own firewall is already on, as `firewalld` usually is on Rocky,
-AlmaLinux, Fedora, and RHEL, open the port there now too:
+AlmaLinux, Fedora, RHEL, and openSUSE, open the port there now too:
 
 - `ufw allow 51820/udp`
 - `firewall-cmd --permanent --add-port=51820/udp && firewall-cmd --reload`
@@ -346,7 +348,7 @@ the server serves allowed, such as 80 and 443 for a website. For example:
   If `ufw status` still lists `OpenSSH` or `22/tcp` from anywhere, remove
   that rule with `ufw delete allow OpenSSH` or `ufw delete allow 22/tcp`.
 
-- With `firewalld` (Rocky, AlmaLinux, Fedora, and RHEL):
+- With `firewalld` (Rocky, AlmaLinux, Fedora, RHEL, and openSUSE):
 
   ```sh
   firewall-cmd --permanent --add-port=51820/udp
@@ -617,6 +619,7 @@ servers.
 | [MMX](https://github.com/monkeymaxxing/mmx) | Sets up your servers, and makes every later change to them |
 | [MMWatchdog](https://github.com/monkeymaxxing/mmwatchdog) | Watches your servers, restarts what fails, and alerts you |
 | [MMHotline](https://github.com/monkeymaxxing/mmhotline) | Gets each urgent alert to the person on call, and can let your coding agent investigate first |
+| **doubleshell** (this tool) | Carries SSH over WireGuard so you can close port 22 to the internet without a laptop VPN |
 | [Monkeymaxxing Stack](https://github.com/monkeymaxxing/monkeymaxxing-stack) | Instructions for your coding agent that build and run a whole production system with the tools above |
 
 ## Contributing
