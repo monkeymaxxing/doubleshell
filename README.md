@@ -1,3 +1,5 @@
+<p><img src="docs/assets/logo.png" alt="" width="112"></p>
+
 # doubleshell
 
 doubleshell lets you close your servers' SSH port to the internet and still
