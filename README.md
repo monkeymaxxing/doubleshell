@@ -11,6 +11,22 @@ SSH to them exactly as before.
 (This README says "laptop" for the computer you work from. A desktop works
 just the same.)
 
+## The Monkeymaxxing tools
+
+doubleshell is one of the free, open-source Monkeymaxxing tools for running
+simple server systems.
+
+| Tool | What it does |
+|---|---|
+| [MMX](https://github.com/monkeymaxxing/mmx) | Sets up your servers, and makes every later change to them |
+| [MMWatchdog](https://github.com/monkeymaxxing/mmwatchdog) | Watches your servers, restarts what fails, and alerts you |
+| [MMHotline](https://github.com/monkeymaxxing/mmhotline) | Gets each urgent alert to the person on call, and can let your coding agent investigate first |
+| **doubleshell** (this tool) | Carries SSH over WireGuard so you can close port 22 to the internet without a laptop VPN |
+| [Monkeymaxxing Stack](https://github.com/monkeymaxxing/monkeymaxxing-stack) | Instructions for your coding agent that build and run a whole production system with the tools above |
+
+You don't need any of the other tools to use doubleshell. It works by itself,
+with any servers.
+
 ## Why close SSH to the internet?
 
 A server with SSH open on port 22 talks to anyone who connects. Bots scan the
@@ -609,20 +625,6 @@ laptop's key or address changes while other SSH connections are open,
 doubleshell asks you to close them and connect again.
 
 [The design](docs/design.md) has the details and the reasons.
-
-## doubleshell and the Monkeymaxxing tools
-
-doubleshell is a small utility from Monkeymaxxing. It works by itself, with
-any servers. The Monkeymaxxing Stack uses doubleshell for SSH access to its
-servers.
-
-| Tool | What it does |
-|---|---|
-| [MMX](https://github.com/monkeymaxxing/mmx) | Sets up your servers, and makes every later change to them |
-| [MMWatchdog](https://github.com/monkeymaxxing/mmwatchdog) | Watches your servers, restarts what fails, and alerts you |
-| [MMHotline](https://github.com/monkeymaxxing/mmhotline) | Gets each urgent alert to the person on call, and can let your coding agent investigate first |
-| **doubleshell** (this tool) | Carries SSH over WireGuard so you can close port 22 to the internet without a laptop VPN |
-| [Monkeymaxxing Stack](https://github.com/monkeymaxxing/monkeymaxxing-stack) | Instructions for your coding agent that build and run a whole production system with the tools above |
 
 ## Contributing
 
