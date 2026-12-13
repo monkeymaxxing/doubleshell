@@ -119,9 +119,10 @@ Servers that talk to each other privately, such as an app server and its
 database, don't need a mesh either: plain WireGuard between them does that.
 doubleshell works alongside such a network, as the way a laptop gets in for
 SSH. The [Monkeymaxxing Stack](https://github.com/monkeymaxxing/monkeymaxxing-stack)
-does exactly this: its servers share their own WireGuard network, and each
-person's laptop uses doubleshell to SSH to their key server (their personal
-admin server) on it.
+does exactly this: in the multi-server setup its servers share their own
+WireGuard network and each person's laptop uses doubleshell to SSH to their
+key server (their personal admin server) on it, and in the 1-server setup your
+laptop uses doubleshell to SSH directly to `server01`.
 
 [Why WireGuard instead of public SSH](docs/design.md#why-wireguard-instead-of-public-ssh)
 goes into more detail.
