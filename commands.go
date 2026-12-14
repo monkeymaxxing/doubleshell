@@ -13,7 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 var agentIdleTimeout = idleTimeout
@@ -22,98 +27,237 @@ var agentIdleTimeout = idleTimeout
 // -ldflags "-X main.version=VERSION".
 var version = "0.1.0-dev"
 
-const usage = `usage:
-  doubleshell --wireguard-config FILE proxy-ssh HOST PORT
-  doubleshell --wireguard-config FILE list-machines
-  doubleshell create-wireguard-key [--replace-existing-key]
-  doubleshell show-wireguard-public-key
-  doubleshell create-server-wireguard-key
-  doubleshell create-preshared-key
-  doubleshell version`
+type commandSpec struct {
+	name           string
+	synopsis       string
+	description    string
+	requiresConfig bool
+}
 
-const help = usage + `
+var commands = []commandSpec{
+	{
+		name:           "proxy-ssh",
+		synopsis:       "--wireguard-config FILE proxy-ssh HOST PORT",
+		description:    "Carry an OpenSSH stream over WireGuard",
+		requiresConfig: true,
+	},
+	{
+		name:           "list-machines",
+		synopsis:       "--wireguard-config FILE list-machines",
+		description:    "Show peers and last WireGuard handshake",
+		requiresConfig: true,
+	},
+	{
+		name:        "create-wireguard-key",
+		synopsis:    "create-wireguard-key [--replace-existing-key]",
+		description: "Create and save this laptop's WireGuard key",
+	},
+	{
+		name:        "show-wireguard-public-key",
+		synopsis:    "show-wireguard-public-key",
+		description: "Print this laptop's WireGuard public key",
+	},
+	{
+		name:        "create-server-wireguard-key",
+		synopsis:    "create-server-wireguard-key",
+		description: "Generate a server WireGuard key pair as JSON",
+	},
+	{
+		name:        "create-preshared-key",
+		synopsis:    "create-preshared-key",
+		description: "Generate a WireGuard preshared key",
+	},
+	{
+		name:        "version",
+		synopsis:    "version",
+		description: "Print the doubleshell version",
+	},
+}
 
---wireguard-config FILE names a wg-quick file. Without PrivateKey in
-[Interface], the file uses the key that create-wireguard-key saved.`
+func findCommand(name string) (commandSpec, bool) {
+	for _, spec := range commands {
+		if spec.name == name {
+			return spec, true
+		}
+	}
+	return commandSpec{}, false
+}
+
+func usageText() string {
+	var b strings.Builder
+	b.WriteString("usage:")
+	for _, spec := range commands {
+		fmt.Fprintf(&b, "\n  doubleshell %s", spec.synopsis)
+	}
+	return b.String()
+}
+
+func helpText() string {
+	var b strings.Builder
+	b.WriteString(usageText())
+	b.WriteString("\n\ncommands:\n")
+	table := tabwriter.NewWriter(&b, 0, 0, 3, ' ', 0)
+	for _, spec := range commands {
+		fmt.Fprintf(table, "  %s\t%s\n", spec.name, spec.description)
+	}
+	table.Flush()
+	b.WriteString("\n--wireguard-config FILE names a wg-quick file. Without PrivateKey in\n[Interface], the file uses the key that create-wireguard-key saved.")
+	return b.String()
+}
+
+func commandHelpText(spec commandSpec) string {
+	return fmt.Sprintf("usage: doubleshell %s\n\n%s.", spec.synopsis, spec.description)
+}
+
+func hasHelpFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "-h" || arg == "--help" || arg == "-help" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasWireGuardConfigFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "--wireguard-config" || arg == "-wireguard-config" ||
+			strings.HasPrefix(arg, "--wireguard-config=") || strings.HasPrefix(arg, "-wireguard-config=") {
+			return true
+		}
+	}
+	return false
+}
+
+type cliIO struct {
+	in       io.Reader
+	out      io.Writer
+	errOut   io.Writer
+	outTTY   bool
+	outColor bool
+	errColor bool
+}
+
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	_, err := unix.IoctlGetWinsize(int(f.Fd()), unix.TIOCGWINSZ)
+	return err == nil
+}
+
+func useColor(tty bool) bool {
+	return tty && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
+}
+
+func dimText(text string, color bool) string {
+	if !color || text == "" {
+		return text
+	}
+	return "\x1b[2m" + text + "\x1b[0m"
+}
 
 func run(args []string, input io.Reader, output io.Writer) error {
+	outTTY := isTerminal(output)
+	return runCLI(args, cliIO{
+		in:       input,
+		out:      output,
+		errOut:   os.Stderr,
+		outTTY:   outTTY,
+		outColor: useColor(outTTY),
+		errColor: useColor(isTerminal(os.Stderr)),
+	})
+}
+
+func runCLI(args []string, streams cliIO) error {
 	flags := flag.NewFlagSet("doubleshell", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	configPath := flags.String("wireguard-config", "", "read this wg-quick file")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintln(output, help)
+			fmt.Fprintln(streams.out, helpText())
 			return nil
 		}
-		return fmt.Errorf("%w\n%s", err, usage)
+		return fmt.Errorf("%w\n\n%s", err, usageText())
 	}
 	args = flags.Args()
 	if len(args) == 0 {
-		return errors.New(usage)
+		return fmt.Errorf("missing command\n\n%s", usageText())
+	}
+	if args[0] == "agent" && os.Getenv(internalAgentEnv) == "1" {
+		// The client starts the agent with the canonical file path; see dialAgent.
+		return runAgent(*configPath)
+	}
+	spec, ok := findCommand(args[0])
+	if !ok {
+		return fmt.Errorf("unknown command %q\n\n%s", args[0], usageText())
+	}
+	if hasHelpFlag(args[1:]) {
+		fmt.Fprintln(streams.out, commandHelpText(spec))
+		return nil
+	}
+	if hasWireGuardConfigFlag(args[1:]) {
+		if spec.requiresConfig {
+			return fmt.Errorf("--wireguard-config must come before %s\n  hint: doubleshell %s", spec.name, spec.synopsis)
+		}
+		return fmt.Errorf("%s does not take --wireguard-config\n  hint: doubleshell %s", spec.name, spec.synopsis)
 	}
 	request := agentRequest{Command: args[0]}
 	switch args[0] {
 	case "create-wireguard-key":
 		replace := len(args) == 2 && args[1] == "--replace-existing-key"
 		if len(args) != 1 && !replace {
-			return fmt.Errorf("usage: doubleshell create-wireguard-key [--replace-existing-key]")
+			return fmt.Errorf("usage: doubleshell %s", spec.synopsis)
 		}
-		return createKey(output, replace)
+		return createKey(streams, replace)
 	case "show-wireguard-public-key":
 		if len(args) != 1 {
-			return fmt.Errorf("usage: doubleshell show-wireguard-public-key")
+			return fmt.Errorf("usage: doubleshell %s", spec.synopsis)
 		}
-		return showPublicKey(output)
+		return showPublicKey(streams.out)
 	case "version":
 		if len(args) != 1 {
-			return fmt.Errorf("usage: doubleshell version")
+			return fmt.Errorf("usage: doubleshell %s", spec.synopsis)
 		}
-		fmt.Fprintf(output, "doubleshell %s\n", version)
+		fmt.Fprintf(streams.out, "doubleshell %s\n", version)
 		return nil
 	case "create-server-wireguard-key":
 		if len(args) != 1 {
-			return fmt.Errorf("usage: doubleshell create-server-wireguard-key")
+			return fmt.Errorf("usage: doubleshell %s", spec.synopsis)
 		}
-		return printServerKey(output)
+		return printServerKey(streams.out)
 	case "create-preshared-key":
 		if len(args) != 1 {
-			return fmt.Errorf("usage: doubleshell create-preshared-key")
+			return fmt.Errorf("usage: doubleshell %s", spec.synopsis)
 		}
-		return printPresharedKey(output)
+		return printPresharedKey(streams.out)
 	case "proxy-ssh":
 		if len(args) != 3 {
-			return fmt.Errorf("usage: doubleshell --wireguard-config FILE proxy-ssh HOST PORT")
+			return fmt.Errorf("usage: doubleshell %s", spec.synopsis)
 		}
 		port, err := strconv.ParseUint(args[2], 10, 16)
 		if err != nil || port == 0 {
-			return fmt.Errorf("%s, SSH port %s: SSH port must be from 1 to 65535", args[1], args[2])
+			return fmt.Errorf("%s, SSH port %s: must be from 1 to 65535", args[1], args[2])
 		}
 		request.Host, request.Port = args[1], uint16(port)
 	case "list-machines":
 		if len(args) != 1 {
-			return fmt.Errorf("usage: doubleshell --wireguard-config FILE list-machines")
+			return fmt.Errorf("usage: doubleshell %s", spec.synopsis)
 		}
-	case "agent":
-		// The client starts the agent with the canonical file path; see dialAgent.
-		if os.Getenv(internalAgentEnv) == "1" {
-			return runAgent(*configPath)
-		}
-		fallthrough
-	default:
-		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}
 	if *configPath == "" {
 		return fmt.Errorf("%s needs --wireguard-config FILE before the command, naming a wg-quick file", args[0])
 	}
-	source, err := filepath.Abs(*configPath)
+	absPath, err := filepath.Abs(*configPath)
+	source := absPath
 	if err == nil {
 		// The resolved path identifies the agent, so every name for one file shares it.
-		source, err = filepath.EvalSymlinks(source)
+		source, err = filepath.EvalSymlinks(absPath)
 	}
 	if err != nil {
-		return request.describe(fmt.Errorf("read %s: %w", *configPath, err))
+		return request.describe(fmt.Errorf("read %s: %w", *configPath, pathErrorReason(err, *configPath, absPath)))
 	}
-	return runClient(source, request, input, output)
+	return runClient(source, request, streams)
 }
 
 // runAgent is the detached agent process. It reports startup on file
@@ -139,7 +283,7 @@ func runAgent(source string) error {
 
 // runClient sends one request to the agent and then prints the machine list
 // or carries the SSH stream.
-func runClient(source string, request agentRequest, input io.Reader, output io.Writer) error {
+func runClient(source string, request agentRequest, streams cliIO) error {
 	for {
 		stream, err := dialAgent(source)
 		if err != nil {
@@ -166,27 +310,67 @@ func runClient(source string, request agentRequest, input io.Reader, output io.W
 			return errors.New(response.Error)
 		}
 		if request.Command == "list-machines" {
-			return printMachines(output, response.Machines)
+			return printMachines(streams.out, response.Machines, streams.outTTY, streams.outColor, time.Now())
 		}
-		if err := carrySSH(stream, reader, input, output); err != nil {
+		if err := carrySSH(stream, reader, streams.in, streams.out); err != nil {
 			return request.describe(err)
 		}
 		return nil
 	}
 }
 
-func printMachines(output io.Writer, machines []machineStatus) error {
-	fmt.Fprintln(output, "wireguard_address\tendpoint\tlast_wireguard_handshake")
-	for _, m := range machines {
-		handshake := "never"
-		if !m.LastWireGuardHandshake.IsZero() {
-			handshake = m.LastWireGuardHandshake.UTC().Format("2006-01-02T15:04:05.999999999Z07:00")
+func formatRelativeAge(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	d = d.Round(time.Second)
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds ago", int(d/time.Second))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d/time.Minute))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d/time.Hour))
+	default:
+		return fmt.Sprintf("%dd ago", int(d/(24*time.Hour)))
+	}
+}
+
+func printMachines(output io.Writer, machines []machineStatus, tty, color bool, now time.Time) error {
+	if !tty {
+		if _, err := fmt.Fprintln(output, "wireguard_address\tendpoint\tlast_wireguard_handshake"); err != nil {
+			return err
 		}
-		if _, err := fmt.Fprintf(output, "%s\t%s\t%s\n", m.Address, m.Endpoint, handshake); err != nil {
+		for _, m := range machines {
+			handshake := "never"
+			if !m.LastWireGuardHandshake.IsZero() {
+				handshake = m.LastWireGuardHandshake.UTC().Format("2006-01-02T15:04:05.999999999Z07:00")
+			}
+			if _, err := fmt.Fprintf(output, "%s\t%s\t%s\n", m.Address, m.Endpoint, handshake); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if len(machines) == 0 {
+		_, err := fmt.Fprintln(output, "No machines configured.")
+		return err
+	}
+	table := tabwriter.NewWriter(output, 0, 0, 3, ' ', 0)
+	if _, err := fmt.Fprintln(table, "WIREGUARD ADDRESS\tENDPOINT\tLAST HANDSHAKE"); err != nil {
+		return err
+	}
+	for _, m := range machines {
+		handshake := dimText("never", color)
+		if !m.LastWireGuardHandshake.IsZero() {
+			rounded := m.LastWireGuardHandshake.UTC().Round(time.Second)
+			handshake = fmt.Sprintf("%s (%s)", rounded.Format("2006-01-02 15:04:05 UTC"), formatRelativeAge(now.Sub(m.LastWireGuardHandshake)))
+		}
+		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\n", m.Address, m.Endpoint, handshake); err != nil {
 			return err
 		}
 	}
-	return nil
+	return table.Flush()
 }
 
 // carrySSH copies standard input to the agent and the agent's bytes to
@@ -236,7 +420,9 @@ func printServerKey(output io.Writer) error {
 		return err
 	}
 	public := publicKey(private)
-	return json.NewEncoder(output).Encode(struct {
+	enc := json.NewEncoder(output)
+	enc.SetIndent("", "  ")
+	return enc.Encode(struct {
 		PrivateKey string `json:"private_key"`
 		PublicKey  string `json:"public_key"`
 	}{base64.StdEncoding.EncodeToString(private[:]), base64.StdEncoding.EncodeToString(public[:])})
@@ -251,7 +437,7 @@ func printPresharedKey(output io.Writer) error {
 	return err
 }
 
-func createKey(output io.Writer, replace bool) error {
+func createKey(streams cliIO, replace bool) error {
 	path, err := keyPath()
 	if err != nil {
 		return err
@@ -288,7 +474,12 @@ func createKey(output io.Writer, replace bool) error {
 		file, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	}
 	if os.IsExist(err) {
-		return fmt.Errorf("%s already exists; run doubleshell show-wireguard-public-key to print its public key, or use doubleshell create-wireguard-key --replace-existing-key only when replacing this laptop's key", path)
+		return fmt.Errorf(
+			"%s already exists\n"+
+				"  hint: run doubleshell show-wireguard-public-key to print its public key\n"+
+				"  hint: use doubleshell create-wireguard-key --replace-existing-key only when replacing this laptop's key",
+			path,
+		)
 	}
 	if err != nil {
 		return err
@@ -317,8 +508,13 @@ func createKey(output io.Writer, replace bool) error {
 		}
 	}
 	public := publicKey(private)
-	_, err = fmt.Fprintln(output, base64.StdEncoding.EncodeToString(public[:]))
-	return err
+	if _, err := fmt.Fprintln(streams.out, base64.StdEncoding.EncodeToString(public[:])); err != nil {
+		return err
+	}
+	if streams.outTTY && streams.errOut != nil {
+		fmt.Fprintln(streams.errOut, dimText(fmt.Sprintf("Saved private key to %s (printed public key above).", path), streams.errColor))
+	}
+	return nil
 }
 
 func showPublicKey(output io.Writer) error {
@@ -328,7 +524,7 @@ func showPublicKey(output io.Writer) error {
 	}
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return fmt.Errorf("%s does not exist; run doubleshell create-wireguard-key first", path)
+		return fmt.Errorf("%s does not exist\n  hint: run doubleshell create-wireguard-key first", path)
 	}
 	if err != nil {
 		return err

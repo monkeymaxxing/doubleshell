@@ -364,7 +364,7 @@ func dialAgent(source string) (*net.UnixConn, error) {
 			return stream, nil
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("connect to doubleshell agent %s: %w", socket, err)
+			return nil, fmt.Errorf("connect to doubleshell agent %s: %w", socket, opErrorReason(err))
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

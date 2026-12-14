@@ -251,8 +251,8 @@ func TestCauseMessages(t *testing.T) {
 		machines []machine
 		want     string
 	}{
-		{"no_server_answers", []machine{dead}, "No server answered on UDP 443. The server may be down, or a firewall in front of the servers or on this network may block that port. Check that the server is running and check the hosting provider's firewall, or try a phone hotspot. If this laptop was added recently, the change may not be applied to the servers yet."},
-		{"another_server_answers", []machine{dead, up.machine}, "10.20.1.2 answers, but 10.20.1.1 doesn't: 10.20.1.1 may be down, or its WireGuard stopped."},
+		{"no_server_answers", []machine{dead}, "no server answered on UDP 443\n  hint: the server may be down, or a firewall at the provider or on this network may block UDP 443\n  hint: check that the server is running and check the hosting provider's firewall, or try a phone hotspot\n  hint: if this laptop was added recently, the change may not be applied to the server yet"},
+		{"another_server_answers", []machine{dead, up.machine}, "10.20.1.2 answered, but 10.20.1.1 did not\n  hint: the server may be down, or its WireGuard service may be stopped"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			tunnel := openTunnel(t, configFor(key, test.machines...))
@@ -270,8 +270,8 @@ func TestCauseMessages(t *testing.T) {
 	source := "/home/barbara/wireguard.conf"
 	c := configFor(key, up.machine)
 	for host, want := range map[string]string{
-		"10.20.1.4": "10.20.1.4 is not in the AllowedIPs of any [Peer] in /home/barbara/wireguard.conf; add a [Peer] for that server",
-		"web01":     "web01 is not an IP address; set HostName in the SSH entry to the server's WireGuard address",
+		"10.20.1.4": "10.20.1.4 is not in the AllowedIPs of any [Peer] in /home/barbara/wireguard.conf\n  hint: add a [Peer] for that server",
+		"web01":     "web01 is not an IP address\n  hint: set HostName in the SSH entry to the server's WireGuard address",
 	} {
 		if _, _, err := c.findMachine(host, source); err == nil || err.Error() != want {
 			t.Fatalf("%s: error = %v, want %q", host, err, want)
@@ -316,7 +316,7 @@ func TestInvalidReloadPreservesCurrentPeers(t *testing.T) {
 	var response agentResponse
 	err = json.NewDecoder(stream).Decode(&response)
 	stream.Close()
-	if err != nil || !strings.Contains(response.Error, "PublicKey in "+a.source) {
+	if err != nil || !strings.Contains(response.Error, a.source+":") || !strings.Contains(response.Error, "PublicKey:") {
 		t.Fatalf("reload error = %q (%v)", response.Error, err)
 	}
 	a.mu.Lock()
@@ -347,8 +347,12 @@ func TestFileWithoutPrivateKeyUsesSavedLaptopKey(t *testing.T) {
 	}
 	os.WriteFile(source, []byte(strings.Join(kept, "\n")), 0600)
 	path, _ := keyPath()
-	if _, err := readConfiguration(source); err == nil || !strings.Contains(err.Error(), "has no PrivateKey, and the laptop key "+path+" could not be read") || !strings.Contains(err.Error(), "run doubleshell create-wireguard-key") {
+	_, err := readConfiguration(source)
+	if err == nil || !strings.Contains(err.Error(), "has no PrivateKey and laptop key "+path+" could not be read:") || !strings.Contains(err.Error(), "\n  hint: run doubleshell create-wireguard-key") {
 		t.Fatalf("missing key error = %v", err)
+	}
+	if strings.Count(err.Error(), path) != 1 {
+		t.Fatalf("missing key error repeated path %q: %v", path, err)
 	}
 	var printed bytes.Buffer
 	if err := run([]string{"create-wireguard-key"}, nil, &printed); err != nil {
@@ -596,11 +600,15 @@ func TestProxyCommandAndListMachines(t *testing.T) {
 	exchange(t, held, "list-machines preserved the open stream\n")
 	output.Reset()
 	err = invoke([]string{"--wireguard-config", source, "proxy-ssh", "10.20.1.4", "22"}, strings.NewReader(""), &output)
-	if err == nil || !strings.Contains(err.Error(), "10.20.1.4, SSH port 22: 10.20.1.4 is not in the AllowedIPs of any [Peer] in ") {
+	if err == nil || !strings.Contains(err.Error(), "doubleshell: 10.20.1.4, SSH port 22: 10.20.1.4 is not in the AllowedIPs of any [Peer] in ") {
 		t.Fatalf("unknown-machine error: %v", err)
 	}
 	if output.Len() != 0 {
 		t.Fatal("proxy error contaminated the SSH byte stream")
+	}
+	err = invoke([]string{"unknown-subcommand"}, nil, &output)
+	if err == nil || !strings.Contains(err.Error(), "doubleshell: unknown command \"unknown-subcommand\"\n\nusage:\n") {
+		t.Fatalf("unknown-subcommand error: %v", err)
 	}
 }
 
@@ -939,7 +947,11 @@ func TestQuickUnsupportedSettingNamesSectionAndFile(t *testing.T) {
 			data += test.setting + " = 1\n"
 			os.WriteFile(source, []byte(data), 0600)
 			_, err := readConfiguration(source)
-			want := fmt.Sprintf("unsupported setting %s in [%s] of %s; [%s] supports %s", test.setting, test.section, source, test.section, test.supported)
+			line := 2
+			if test.section == "Peer" {
+				line = 3
+			}
+			want := fmt.Sprintf("%s:%d: unsupported setting %s in [%s]\n  hint: [%s] supports %s", source, line, test.setting, test.section, test.section, test.supported)
 			if err == nil || err.Error() != want {
 				t.Fatalf("error = %v, want %q", err, want)
 			}
@@ -981,7 +993,7 @@ func TestLaptopIdentityChangeRestartsAgentWithoutWaiting(t *testing.T) {
 				}
 				if openConnection {
 					_, err := invoke()
-					want := "this laptop's WireGuard key or address changed; close this laptop's other SSH connections through doubleshell, then connect again"
+					want := "this laptop's WireGuard key or address changed\n  hint: close this laptop's other SSH connections through doubleshell, then connect again"
 					if err == nil || !strings.Contains(err.Error(), want) {
 						t.Fatalf("identity-change error = %v", err)
 					}
@@ -1126,8 +1138,12 @@ func TestCreateServerWireGuardKeyPrintsPairWithoutSaving(t *testing.T) {
 		if err := run([]string{"create-server-wireguard-key"}, nil, &output); err != nil {
 			t.Fatal(err)
 		}
+		raw := output.String()
+		if !strings.HasPrefix(raw, "{\n  \"private_key\": \"") || !strings.Contains(raw, ",\n  \"public_key\": \"") || !strings.HasSuffix(raw, "\n}\n") {
+			t.Fatalf("server key output is not pretty-printed single-object JSON: %q", raw)
+		}
 		var pair map[string]string
-		decoder := json.NewDecoder(&output)
+		decoder := json.NewDecoder(strings.NewReader(raw))
 		if err := decoder.Decode(&pair); err != nil {
 			t.Fatal("command did not print a JSON key pair")
 		}
@@ -1314,5 +1330,250 @@ func TestCreatePresharedKeyPrintsKeyWithoutSaving(t *testing.T) {
 	err := run([]string{"create-preshared-key", "unexpected"}, nil, &output)
 	if err == nil || err.Error() != "usage: doubleshell create-preshared-key" || output.Len() != 0 {
 		t.Fatalf("unexpected command argument: %v", err)
+	}
+}
+
+func TestListMachinesFormatting(t *testing.T) {
+	now := time.Date(2026, 12, 14, 19, 57, 13, 0, time.UTC)
+	recent := time.Date(2026, 12, 14, 19, 57, 10, 800_000_000, time.UTC)
+	older := time.Date(2026, 12, 14, 19, 52, 13, 0, time.UTC)
+	machines := []machineStatus{
+		{Address: "10.20.1.1", Endpoint: "203.0.113.11:51820", LastWireGuardHandshake: recent},
+		{Address: "10.20.1.100", Endpoint: "203.0.113.100:443", LastWireGuardHandshake: older},
+		{Address: "10.20.1.2", Endpoint: "203.0.113.12:51820"},
+	}
+
+	t.Run("tty_color", func(t *testing.T) {
+		var out bytes.Buffer
+		if err := printMachines(&out, machines, true, true, now); err != nil {
+			t.Fatal(err)
+		}
+		want := strings.Join([]string{
+			"WIREGUARD ADDRESS   ENDPOINT             LAST HANDSHAKE",
+			"10.20.1.1           203.0.113.11:51820   2026-12-14 19:57:11 UTC (2s ago)",
+			"10.20.1.100         203.0.113.100:443    2026-12-14 19:52:13 UTC (5m ago)",
+			"10.20.1.2           203.0.113.12:51820   \x1b[2mnever\x1b[0m",
+		}, "\n") + "\n"
+		if out.String() != want {
+			t.Fatalf("TTY color output:\n%q\nwant:\n%q", out.String(), want)
+		}
+	})
+
+	t.Run("tty_no_color", func(t *testing.T) {
+		var out bytes.Buffer
+		if err := printMachines(&out, machines, true, false, now); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), "\x1b[") {
+			t.Fatalf("TTY output without color contained ANSI escapes: %q", out.String())
+		}
+		if !strings.HasSuffix(out.String(), "   never\n") {
+			t.Fatalf("expected plain never, got:\n%s", out.String())
+		}
+	})
+
+	t.Run("tty_empty", func(t *testing.T) {
+		var out bytes.Buffer
+		if err := printMachines(&out, nil, true, true, now); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != "No machines configured.\n" {
+			t.Fatalf("empty TTY output = %q, want %q", out.String(), "No machines configured.\n")
+		}
+	})
+
+	t.Run("piped_tsv", func(t *testing.T) {
+		var out bytes.Buffer
+		if err := printMachines(&out, machines, false, false, now); err != nil {
+			t.Fatal(err)
+		}
+		want := strings.Join([]string{
+			"wireguard_address\tendpoint\tlast_wireguard_handshake",
+			"10.20.1.1\t203.0.113.11:51820\t2026-12-14T19:57:10.8Z",
+			"10.20.1.100\t203.0.113.100:443\t2026-12-14T19:52:13Z",
+			"10.20.1.2\t203.0.113.12:51820\tnever",
+		}, "\n") + "\n"
+		if out.String() != want {
+			t.Fatalf("piped TSV output:\n%q\nwant:\n%q", out.String(), want)
+		}
+	})
+
+	t.Run("piped_tsv_empty", func(t *testing.T) {
+		var out bytes.Buffer
+		if err := printMachines(&out, nil, false, false, now); err != nil {
+			t.Fatal(err)
+		}
+		if want := "wireguard_address\tendpoint\tlast_wireguard_handshake\n"; out.String() != want {
+			t.Fatalf("empty TSV output = %q, want %q", out.String(), want)
+		}
+	})
+}
+
+func TestWireGuardConfigLineNumbersAndPathDeduplication(t *testing.T) {
+	key := base64Key(testKey(t))
+	pub := base64Key(publicKey(testKey(t)))
+	for _, tc := range []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{
+			name:    "setting_before_section",
+			content: "Address = 10.20.9.1/24\n",
+			want:    ":1: setting Address must appear inside [Interface] or [Peer]",
+		},
+		{
+			name:    "unsupported_section",
+			content: "[Interface]\n[Unknown]\n",
+			want:    ":2: unsupported section \"[Unknown]\"",
+		},
+		{
+			name:    "invalid_line",
+			content: "[Interface]\n# comment\nnot_a_setting\n",
+			want:    ":3: invalid line: expected NAME = VALUE",
+		},
+		{
+			name:    "invalid_endpoint",
+			content: fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.20.9.1/24\n\n[Peer]\nPublicKey = %s\nEndpoint = missing-port\nAllowedIPs = 10.20.1.1/32\n", key, pub),
+			want:    ":7: invalid Endpoint \"missing-port\"\n  hint: use HOST:PORT",
+		},
+		{
+			name:    "incomplete_peer",
+			content: fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.20.9.1/24\n\n[Peer]\nPublicKey = %s\n", key, pub),
+			want:    ":5: [Peer] needs PublicKey, Endpoint, and AllowedIPs",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := filepath.Join(t.TempDir(), "wireguard.conf")
+			if err := os.WriteFile(source, []byte(tc.content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := readConfiguration(source)
+			if err == nil || !strings.Contains(err.Error(), source+tc.want) {
+				t.Fatalf("error = %v, want substring %q", err, source+tc.want)
+			}
+		})
+	}
+
+	missing := filepath.Join(t.TempDir(), "missing.conf")
+	err := run([]string{"--wireguard-config", missing, "list-machines"}, nil, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "read "+missing+":") || strings.Count(err.Error(), missing) != 1 {
+		t.Fatalf("missing config error repeated or omitted path: %v", err)
+	}
+}
+
+func TestHelpAndPostCommandFlags(t *testing.T) {
+	var helpOut bytes.Buffer
+	if err := run([]string{"--help"}, nil, &helpOut); err != nil {
+		t.Fatalf("--help failed: %v", err)
+	}
+	if !strings.Contains(helpOut.String(), "\ncommands:\n") || !strings.Contains(helpOut.String(), "list-machines") || !strings.Contains(helpOut.String(), "Show peers and last WireGuard handshake") {
+		t.Fatalf("--help missing aligned command descriptions:\n%s", helpOut.String())
+	}
+
+	for _, spec := range commands {
+		var out bytes.Buffer
+		if err := run([]string{spec.name, "--help"}, nil, &out); err != nil {
+			t.Fatalf("%s --help failed: %v", spec.name, err)
+		}
+		if !strings.Contains(out.String(), "usage: doubleshell "+spec.synopsis) || !strings.Contains(out.String(), spec.description) {
+			t.Fatalf("%s --help output = %q", spec.name, out.String())
+		}
+	}
+
+	if err := run([]string{"agent", "--help"}, nil, io.Discard); err == nil || !strings.Contains(err.Error(), `unknown command "agent"`) {
+		t.Fatalf("agent --help without internal marker: %v", err)
+	}
+
+	for _, args := range [][]string{
+		{},
+		{"bogus"},
+		{"--unknown-flag"},
+	} {
+		err := run(args, nil, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "\n\nusage:\n") {
+			t.Fatalf("args %v: expected blank line before usage, got: %v", args, err)
+		}
+	}
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{
+			args: []string{"list-machines", "--wireguard-config", "wg.conf"},
+			want: "--wireguard-config must come before list-machines\n  hint: doubleshell --wireguard-config FILE list-machines",
+		},
+		{
+			args: []string{"proxy-ssh", "10.20.1.1", "22", "--wireguard-config=wg.conf"},
+			want: "--wireguard-config must come before proxy-ssh\n  hint: doubleshell --wireguard-config FILE proxy-ssh HOST PORT",
+		},
+		{
+			args: []string{"version", "--wireguard-config", "wg.conf"},
+			want: "version does not take --wireguard-config\n  hint: doubleshell version",
+		},
+	} {
+		err := run(tc.args, nil, io.Discard)
+		if err == nil || err.Error() != tc.want {
+			t.Fatalf("args %v: error = %v, want %q", tc.args, err, tc.want)
+		}
+	}
+}
+
+func TestCreateWireGuardKeyTTYConfirmation(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	path, err := keyPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	err = runCLI([]string{"create-wireguard-key"}, cliIO{
+		out:      &stdout,
+		errOut:   &stderr,
+		outTTY:   true,
+		outColor: true,
+		errColor: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeKey(stdout.String()); err != nil {
+		t.Fatalf("stdout is not a bare public key: %q (%v)", stdout.String(), err)
+	}
+	wantStderr := "\x1b[2mSaved private key to " + path + " (printed public key above).\x1b[0m\n"
+	if stderr.String() != wantStderr {
+		t.Fatalf("TTY stderr = %q, want %q", stderr.String(), wantStderr)
+	}
+
+	// Plain (no color) confirmation when errColor is false.
+	stdout.Reset()
+	stderr.Reset()
+	err = runCLI([]string{"create-wireguard-key", "--replace-existing-key"}, cliIO{
+		out:    &stdout,
+		errOut: &stderr,
+		outTTY: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPlain := "Saved private key to " + path + " (printed public key above).\n"
+	if stderr.String() != wantPlain {
+		t.Fatalf("plain TTY stderr = %q, want %q", stderr.String(), wantPlain)
+	}
+
+	// Non-TTY stdout must keep stderr silent.
+	stdout.Reset()
+	stderr.Reset()
+	err = runCLI([]string{"create-wireguard-key", "--replace-existing-key"}, cliIO{
+		out:    &stdout,
+		errOut: &stderr,
+		outTTY: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("non-TTY stderr should be empty, got %q", stderr.String())
 	}
 }

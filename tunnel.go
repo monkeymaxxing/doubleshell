@@ -20,7 +20,15 @@ import (
 
 const handshakeWait = 5 * time.Second
 
-var errLaptopIdentityChanged = errors.New("this laptop's WireGuard key or address changed; close this laptop's other SSH connections through doubleshell, then connect again")
+var errLaptopIdentityChanged = errors.New("this laptop's WireGuard key or address changed\n  hint: close this laptop's other SSH connections through doubleshell, then connect again")
+
+func opErrorReason(err error) error {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Err != nil {
+		return opErr.Err
+	}
+	return err
+}
 
 type tunnel struct {
 	device    *device.Device
@@ -205,7 +213,10 @@ func (t *tunnel) connect(ctx context.Context, target connectionTarget, others []
 		}
 		for range others {
 			if name := <-answers; name != "" {
-				return nil, target.describe(fmt.Errorf("%s answers, but %s doesn't: %s may be down, or its WireGuard stopped.", name, target.machine.address(), target.machine.address()))
+				return nil, target.describe(fmt.Errorf(
+					"%s answered, but %s did not\n  hint: the server may be down, or its WireGuard service may be stopped",
+					name, target.machine.address(),
+				))
 			}
 		}
 		ports := make(map[string]bool)
@@ -219,17 +230,23 @@ func (t *tunnel) connect(ctx context.Context, target connectionTarget, others []
 				portText = "UDP " + port
 			}
 		}
-		down := "The server may be down"
+		serverSubject, serverRunning := "the server", "the server is"
 		if len(others) > 0 {
-			down = "The servers may be down"
+			serverSubject, serverRunning = "the servers", "the servers are"
 		}
-		return nil, target.describe(fmt.Errorf("No server answered on %s. %s, or a firewall in front of the servers or on this network may block that port. Check that the server is running and check the hosting provider's firewall, or try a phone hotspot. If this laptop was added recently, the change may not be applied to the servers yet.", portText, down))
+		return nil, target.describe(fmt.Errorf(
+			"no server answered on %s\n"+
+				"  hint: %s may be down, or a firewall at the provider or on this network may block %s\n"+
+				"  hint: check that %s running and check the hosting provider's firewall, or try a phone hotspot\n"+
+				"  hint: if this laptop was added recently, the change may not be applied to %s yet",
+			portText, serverSubject, portText, serverRunning, serverSubject,
+		))
 	}
 	tcpContext, cancel := context.WithTimeout(ctx, handshakeWait)
 	defer cancel()
 	stream, err := t.network.DialContextTCPAddrPort(tcpContext, netip.AddrPortFrom(target.address, target.port))
 	if err != nil {
-		return nil, target.describe(fmt.Errorf("WireGuard answers, but the TCP connection failed: %w", err))
+		return nil, target.describe(fmt.Errorf("WireGuard answered, but the TCP connection failed: %w", opErrorReason(err)))
 	}
 	return stream, nil
 }
@@ -237,7 +254,7 @@ func (t *tunnel) connect(ctx context.Context, target connectionTarget, others []
 func resolveEndpoint(endpoint string) (string, error) {
 	host, port, err := net.SplitHostPort(endpoint)
 	if err != nil {
-		return "", fmt.Errorf("invalid WireGuard endpoint: %w", err)
+		return "", fmt.Errorf("invalid endpoint: %w", err)
 	}
 	if _, err := netip.ParseAddr(host); err == nil {
 		return endpoint, nil
@@ -246,10 +263,14 @@ func resolveEndpoint(endpoint string) (string, error) {
 	defer cancel()
 	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	if err != nil {
-		return "", fmt.Errorf("resolve WireGuard endpoint %s: %w", host, err)
+		var dnsErr *net.DNSError
+		if errors.As(err, &dnsErr) && dnsErr.Err != "" {
+			return "", fmt.Errorf("DNS lookup failed: %s", dnsErr.Err)
+		}
+		return "", fmt.Errorf("DNS lookup failed: %w", err)
 	}
 	if len(addresses) == 0 {
-		return "", fmt.Errorf("WireGuard endpoint %s has no IP address", host)
+		return "", errors.New("DNS lookup returned no IP address")
 	}
 	return net.JoinHostPort(addresses[0].Unmap().String(), port), nil
 }
