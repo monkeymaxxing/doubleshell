@@ -17,7 +17,12 @@ Required workflows and outcomes:
 - A wg-quick file without `PrivateKey` uses the saved laptop key. Replacing that
   key counts as a change of the laptop's identity.
 - `list-machines` lists configured peers, their endpoints, and actual last
-  completed WireGuard handshake times. No unverified reachability claim replaces a timestamp.
+  completed WireGuard handshake times. On an interactive terminal it prints an
+  aligned table with human headers, UTC timestamps rounded to the second, and
+  relative age (or `No machines configured.` when empty). When piped or
+  redirected it prints tab-separated `wireguard_address`, `endpoint`, and
+  `last_wireguard_handshake` columns. No unverified reachability claim replaces
+  a timestamp.
 - A changed laptop key or address replaces an agent immediately when no other
   connections are open. With open connections, an error directs the user to close
   the other SSH connections and connect again.
@@ -25,13 +30,21 @@ Required workflows and outcomes:
   The agent process uses the command word `agent`, which is accepted only with
   the internal environment marker.
   The socket directory belongs to the user and has mode `0700`.
-- Key creation protects the directory and file and refuses implicit replacement.
-- Server key creation prints exactly one JSON key pair, with a clamped private
-  key and matching public key, and writes nothing to disk.
+- Key creation protects the directory and file, refuses implicit replacement,
+  prints only the public key on standard output, and prints a one-line
+  saved-path confirmation to standard error on an interactive terminal.
+- Server key creation prints one pretty-printed JSON object with a clamped
+  private key and matching public key, and writes nothing to disk.
 - Preshared key creation prints one random 32-byte standard base64 key and
   writes nothing to disk.
-- Errors identify the requested address and SSH port. Network failures
-  include the WireGuard endpoint. Cause messages give the applicable next step.
+- Errors go to standard error with a `doubleshell:` prefix, a concise summary,
+  and indented `hint:` lines for next steps. WireGuard configuration errors
+  include `file:line`. Connection errors identify the requested address and SSH
+  port, and network failures include the WireGuard endpoint.
+- `--help` prints grouped `usage:` lines and aligned `commands:` descriptions,
+  `<command> --help` prints help for that command, and passing
+  `--wireguard-config` after a command fails with a `hint:` showing the expected
+  syntax.
 - The [README](../README.md)'s quick start takes a person or a coding agent from nothing to
   SSH with public SSH closed, on Debian, Ubuntu, and the RHEL family (proved on
   Ubuntu 26.04 and Rocky Linux 10.2, 2026-11-13).

@@ -80,7 +80,8 @@ standard: such a file works only with doubleshell. The key file counts toward
 the fingerprint, so replacing the key is noticed like any other change.
 
 The reader accepts `PrivateKey`, `Address`, `PublicKey`, `PresharedKey`,
-`Endpoint`, and `AllowedIPs`. Other settings fail visibly rather than silently
+`Endpoint`, and `AllowedIPs`. Parse and validation errors include the file and
+line number (`FILE:LINE`), and other settings fail visibly rather than silently
 changing their meaning. Endpoint DNS names resolve before wireguard-go receives
 a numeric endpoint. `tunnel.go` always writes `preshared_key` in the IPC update
 (all zeroes when unset) so reloading a peer can add, change, or clear its
@@ -92,8 +93,10 @@ A changed file updates only changed peers; unchanged peers keep their WireGuard
 and TCP state. A file that fails to read leaves the running peers and streams unchanged.
 
 When the laptop key or address changes, the agent checks for other connections.
-With another connection open, the agent keeps the existing device and returns:
-"this laptop's WireGuard key or address changed; close this laptop's other SSH connections through doubleshell, then connect again".
+With another connection open, the agent keeps the existing device and returns
+`this laptop's WireGuard key or address changed` with a `hint:` line telling
+the user to close this laptop's other SSH connections through doubleshell and
+connect again.
 With no other connections, the agent closes the listener and WireGuard device,
 then releases the socket lock. A private restart response, `restart_agent`,
 tells the waiting client to start another agent. The old process waits for
@@ -169,6 +172,16 @@ Other copy failures reach the caller and close the socket to unblock the opposit
 
 ## Messages and reachability
 
+Errors go to standard error with a `doubleshell: ` prefix, a short summary
+line, and indented `hint:` lines when there is a next step. Underlying path,
+network, and DNS wrappers are unwrapped to their reason so paths and endpoints
+are not repeated. WireGuard configuration parse errors include `FILE:LINE`.
+
+`--help` prints grouped `usage:` lines and aligned `commands:` descriptions.
+`<command> --help` prints usage and the description for that command. Passing
+`--wireguard-config` after a command fails with a `hint:` showing the expected
+syntax.
+
 A handshake timeout alone cannot distinguish a stopped server, a rejected
 key, or blocked UDP. After a five-second timeout on the target, the agent
 probes the other peers concurrently for up to five more seconds. Another
@@ -180,26 +193,34 @@ the WireGuard endpoint. `proxy-ssh` accepts only an IP address as `HOST`:
 OpenSSH passes the `HostName` from the SSH entry, and a name there would have
 no peer to match.
 
-`list-machines` probes every peer. The `last_wireguard_handshake` column shows
-the last completed handshake in the running device. A failed probe keeps the
-earlier time. A new agent starts with no handshake history.
+`list-machines` probes every peer and shows the last completed handshake
+recorded by the running device. A failed probe keeps the earlier time. A new
+agent starts with no handshake history. On an interactive terminal,
+`list-machines` prints an aligned table (`WIREGUARD ADDRESS`, `ENDPOINT`,
+`LAST HANDSHAKE`) with UTC timestamps rounded to the second plus relative age
+(dimming `never` unless `NO_COLOR` is set or `TERM=dumb`), or
+`No machines configured.` when there are no peers. When standard output is not
+a terminal, it prints tab-separated `wireguard_address`, `endpoint`, and
+`last_wireguard_handshake` columns with RFC 3339 UTC timestamps for scripts.
 
 ## Server key creation
 
 `create-server-wireguard-key` exists for first-boot data written on a laptop:
 macOS's bundled `openssl` (LibreSSL) cannot generate X25519 keys, and the
-laptop may have no WireGuard tools. The command prints the pair as JSON and
-writes nothing, so no temporary private key is left on disk. A server set up
-by hand uses `wg genkey` instead. The provider keeps first-boot data readable
-from the server's metadata service, so the README says how to replace the
-key after the first boot.
+laptop may have no WireGuard tools. The command prints the pair as a single
+pretty-printed JSON object and writes nothing, so no temporary private key is
+left on disk. A server set up by hand uses `wg genkey` instead. The provider
+keeps first-boot data readable from the server's metadata service, so the
+README says how to replace the key after the first boot.
 
 The server and laptop commands share one random private-key generator, which
 clamps the key exactly as `wg genkey` does. The laptop command owns saving
-the key and the replacement checks. `create-preshared-key` prints 32 random
-bytes encoded as standard base64 (identical to `wg genpsk`) and writes nothing
-to disk, so laptops can generate WireGuard preshared keys without installing
-WireGuard tools.
+the key and the replacement checks; it writes only the bare public key to
+standard output, and prints a one-line saved-path confirmation to standard
+error when standard output is a terminal. `create-preshared-key` prints 32
+random bytes encoded as standard base64 (identical to `wg genpsk`) and writes
+nothing to disk, so laptops can generate WireGuard preshared keys without
+installing WireGuard tools.
 
 ## Dependencies
 
@@ -220,7 +241,8 @@ The loopback reload test sends to IPv4 and IPv6 endpoints through one device.
 No other retained dependency file differs from upstream.
 
 The implementation uses Go's standard library for keys, process startup, Unix
-sockets, hashing, and byte streams. Userspace WireGuard requires the included external modules. Builds require no C compiler or C libraries.
+sockets, hashing, and byte streams. Userspace WireGuard and terminal detection
+use the included external modules. Builds require no C compiler or C libraries.
 
 ## Releases
 

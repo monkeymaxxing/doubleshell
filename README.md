@@ -437,7 +437,7 @@ set. Each file gets its own background process.
 
 **Why.** Many hotel, airport, café, and office networks let through only the
 ports that web browsing uses and block everything else, including UDP 51820.
-Then doubleshell reports "No server answered on UDP 51820". These networks usually allow UDP 443, because
+Then doubleshell reports "no server answered on UDP 51820". These networks usually allow UDP 443, because
 browsers use it for HTTP/3. If you SSH from such places, also accept
 WireGuard on UDP 443. A phone hotspot is the quick fix when you haven't.
 
@@ -509,30 +509,39 @@ exists.
 
 ## Commands
 
-`--wireguard-config FILE` comes before the command.
+`--wireguard-config FILE` comes before the command; passing it after a command
+fails with a `hint:` showing the expected syntax. Run `doubleshell --help` for
+usage and command descriptions, or `doubleshell COMMAND --help` for one command.
 
 - `doubleshell --wireguard-config FILE proxy-ssh HOST PORT` carries one SSH
   connection. OpenSSH runs it as `ProxyCommand ... proxy-ssh %h %p`. `HOST`
   must be an address inside WireGuard. Standard input and output carry only
   SSH's bytes. Errors go to standard error.
 - `doubleshell --wireguard-config FILE list-machines` checks every peer and
-  prints its `wireguard_address`, `endpoint`, and `last_wireguard_handshake`
-  in UTC. `never` means no handshake since doubleshell's background process
-  started. A failed check leaves the earlier time in place.
+  prints its WireGuard address, endpoint, and last completed WireGuard
+  handshake in UTC. On an interactive terminal, it prints an aligned table
+  (`WIREGUARD ADDRESS`, `ENDPOINT`, `LAST HANDSHAKE`) with timestamps rounded
+  to the second and relative age (or `No machines configured.` if the file has
+  no peers). When piped or redirected, it prints tab-separated
+  `wireguard_address`, `endpoint`, and `last_wireguard_handshake` columns with
+  RFC 3339 UTC timestamps. `never` means no handshake since doubleshell's
+  background process started. A failed check leaves the earlier time in place.
 - `doubleshell create-wireguard-key` saves a new laptop key in
   `~/.config/doubleshell/wireguard_private_key`, with mode `0600` in a
-  directory with mode `0700`, and prints the public key. It never replaces an
-  existing key unless you add `--replace-existing-key`. After a replacement,
-  update the laptop's peer on every server and apply it there with
+  directory with mode `0700`, and prints only the public key on standard
+  output. On an interactive terminal, standard error also prints one line
+  confirming the saved private key path. It never replaces an existing key
+  unless you add `--replace-existing-key`. After a replacement, update the
+  laptop's peer on every server and apply it there with
   `systemctl reload wg-quick@wg0`.
 - `doubleshell show-wireguard-public-key` prints the public key for the laptop
   key already saved in `~/.config/doubleshell/wireguard_private_key`, without
   changing the key or needing WireGuard tools installed.
 - `doubleshell create-server-wireguard-key` prints a new server key pair as
-  one JSON object with `private_key` and `public_key`, and saves nothing. Use
-  it to put a key in a new server's first-boot data, such as cloud-init, from
-  a laptop without WireGuard tools. Pass the private key only to the new
-  server; keep only the public key. Read
+  one pretty-printed JSON object with `private_key` and `public_key`, and saves
+  nothing. Use it to put a key in a new server's first-boot data, such as
+  cloud-init, from a laptop without WireGuard tools. Pass the private key only
+  to the new server; keep only the public key. Read
   [A server key in first-boot data](#a-server-key-in-first-boot-data) first.
 - `doubleshell create-preshared-key` prints one random 32-byte WireGuard
   preshared key encoded as base64 (same format as `wg genpsk`), and saves
@@ -594,15 +603,18 @@ mode `0600`.
 
 ## When something fails
 
-Each error names the server's address and SSH port, and says what to do next.
-Network errors also name the server's WireGuard endpoint. The usual ones:
+Errors go to standard error prefixed with `doubleshell: `, with a short summary
+line followed by indented `hint:` lines when there is a next step. WireGuard
+configuration errors include the file and line number (`FILE:LINE`). Connection
+errors name the server's address and SSH port, and network errors also name the
+server's WireGuard endpoint. The usual ones:
 
 | Message | What it means |
 | --- | --- |
-| No server answered on UDP 51820. The servers may be down, or a firewall in front of the servers or on this network may block that port. Check that the server is running and check the hosting provider's firewall, or try a phone hotspot. If this laptop was added recently, the change may not be applied to the servers yet. | No server finished a WireGuard handshake within five seconds. During setup, it's usually the provider's firewall. With one server, the message says "The server may be down". |
-| 10.20.1.22 answers, but 10.20.1.21 doesn't: 10.20.1.21 may be down, or its WireGuard stopped. | Your network is fine; that one server is not answering. |
-| 10.20.1.24 is not in the AllowedIPs of any [Peer] in FILE; add a [Peer] for that server | The file has no peer for that address. |
-| WireGuard answers, but the TCP connection failed | WireGuard works. sshd is not running, listens on another port, or the server's firewall blocks port 22 on `wg0`. |
+| `no server answered on UDP 51820` | No server finished a WireGuard handshake within five seconds. During setup, it's usually the provider's firewall; check that the server is running and allows the port, or try a phone hotspot. If this laptop was added recently, reload WireGuard on the server. |
+| `10.20.1.22 answered, but 10.20.1.21 did not` | Your network is fine; that one server may be down or its WireGuard service may be stopped. |
+| `10.20.1.24 is not in the AllowedIPs of any [Peer] in FILE` | The file has no peer for that address. Add a `[Peer]` for that server. |
+| `WireGuard answered, but the TCP connection failed` | WireGuard works. sshd is not running, listens on another port, or the server's firewall blocks port 22 on `wg0`. |
 
 To see where the packets stop, run `tcpdump -ni any udp port 51820` on the
 server while you connect. No packets means a firewall or network in between.
