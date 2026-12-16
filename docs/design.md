@@ -255,7 +255,8 @@ change. From 1.0.0, a rename waits for a major release.
 `doubleshell version` prints `doubleshell` and the version. A development
 build prints `0.1.0-dev`, the default of the `version` variable in
 `commands.go`. The release build sets the variable with `-ldflags -X`, and
-the release workflow refuses to publish the development version. Each release
+the release workflow runs the full check suite before building and refuses
+to publish the development version. Each release
 holds one archive for Linux and macOS on AMD64 and ARM64, built without
 cgo and with `-trimpath`. Two builds of one commit give identical archives,
 and each archive carries a build attestation and a line in `SHA256SUMS`.
