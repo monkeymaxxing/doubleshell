@@ -642,6 +642,10 @@ doubleshell asks you to close them and connect again.
 
 ## Contributing
 
+Every release is CI-gated (`.github/workflows/release.yml` refuses to publish
+unless all tests pass), and an automated weekly workflow checks dependencies
+and the Go toolchain for known vulnerabilities.
+
 [CONTRIBUTING.md](CONTRIBUTING.md) says how issues and pull requests work, and
 how to report a security problem. [AGENTS.md](AGENTS.md) has the development
 commands, and [docs/acceptance.md](docs/acceptance.md) says what every change

@@ -22,9 +22,11 @@ the problem privately with **Report a vulnerability** on the repository's
 
 ## A pull request is a proposal
 
-We read a pull request as a proposal. Maintainers write every change that
-lands, using their own tools. We do not merge outside code. doubleshell
-carries your SSH connections, so the origin of every line is known.
+Like SQLite, doubleshell follows an **open-source, closed-commit** model ("open
+source, not open contribution"): we read a pull request as a proposal,
+maintainers write every change that lands using their own tools, and we do not
+merge outside code. doubleshell carries your SSH connections, so the origin of
+every line is known.
 
 When we use a proposal, the commit message credits its proposer:
 
